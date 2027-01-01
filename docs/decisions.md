@@ -63,8 +63,10 @@ staged only, or named in `.git/info/exclude` did not appear in it. The report no
 sentence, and it is printed only when every source was read and git hides nothing. In a project with
 ignored files it is never printed. That costs a reassuring line and avoids a wrong one.
 
-The secret hook follows the same rule from the other side: when the text of a command does not settle
-which repository a commit goes to, the command is refused and the agent has to write it plainly.
+The secret hook follows the same rule from the other side. It first had a small shell parser to find out
+which repository a commit goes to. Each review found another place where the parser and the shell
+disagreed, and each of them was a way past the hook. It is now an allowlist of plain forms, and any
+other command that could commit is refused. Agents have to rewrite some harmless commands.
 
 ## 7. Installing only adds
 

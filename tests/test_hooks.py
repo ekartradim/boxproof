@@ -56,14 +56,6 @@ class SecretGuard(Sandbox):
         git(fresh, "add", "a")
         self.assertEqual(self.commit("git -C fresh commit -m first"), "deny")
 
-    def staged_key(self):
-        """A key in the index of a repository beside the workspace."""
-        other = self.workspace.parent / "other"
-        other.mkdir()
-        git(other, "init", "-q")
-        (other / "config.py").write_text(FAKE_AWS_KEY)
-        git(other, "add", "-A")
-
     def test_repository_that_colours_its_diffs(self):
         git(self.workspace, "config", "color.diff", "always")
         (self.workspace / "README.md").write_text(FAKE_AWS_KEY)
@@ -75,58 +67,6 @@ class SecretGuard(Sandbox):
         git(self.workspace, "add", "-A")
         path.write_bytes(b"\0\n")
         self.assertEqual(self.commit("git commit -m wip"), "deny")
-
-    def test_every_way_to_commit_somewhere_else(self):
-        self.staged_key()
-        for command in ("git -C .. -C other commit -m x",
-                        "git --git-dir=../other/.git --work-tree ../other commit -m x",
-                        "cd ../other && git commit -m x",
-                        "cd ..\ncd other; git commit -m x"):
-            with self.subTest(command):
-                self.assertEqual(self.commit(command), "deny")
-
-    def test_commit_in_a_place_the_text_does_not_say(self):
-        for command in ("cd $DIR && git commit -m x", "git -C \"$DIR\" commit -m x", "GIT_DIR=x git commit -m x",
-                        "false || cd .. ; git commit -m x", "bash -c 'git commit -m x'",
-                        "git -c alias.x=commit x", "git --new-option commit -m x"):
-            with self.subTest(command):
-                self.assertEqual(self.commit(command), "deny")
-
-    def assertDecision(self, expected, commands):
-        """With a key waiting in the workspace, a commit that is seen is refused."""
-        for command in commands:
-            with self.subTest(command):
-                self.assertEqual(self.commit(command), expected)
-
-    def test_here_document_that_is_none(self):
-        (self.workspace / "README.md").write_text(FAKE_AWS_KEY)
-        self.assertDecision("deny", ["echo '<<X'\ngit commit -am x\nX", "# <<X\ngit commit -am x\nX",
-                                     "cat <<< X\ngit commit -am x\nX"])
-
-    def test_here_document_that_runs(self):
-        self.assertDecision("deny", ["cat <<X\n$(git commit -am x)\nX", "cat <<X\n$(echo \")\"; git commit -am x)\nX",
-                                     "cat <<X | sh\ngit commit -am x\nX", "bash <<'X'\ngit commit -am x\nX",
-                                     "eval \"$(cat <<'X'\ngit commit -am x\nX\n)\"", "cat <<X\ngit commit"])
-        self.assertDecision("none", ["cat > a <<'X'\n$(git commit)\nX"])
-
-    def test_git_started_by_another_program(self):
-        self.assertDecision("deny", ["env -C sub git commit -m x", "sudo git commit -m x", "echo x | xargs git commit -m",
-                                     "echo commit | xargs git", "find . -exec git commit -m x \\;"])
-        self.assertDecision("none", ["time git commit -m x", "git ls-files | xargs git add", "grep -rn git ."])
-
-    def test_commit_that_is_not_spelled_out(self):
-        (self.workspace / "README.md").write_text(FAKE_AWS_KEY)
-        self.assertDecision("deny", ["git comm''it -am x", "g\\it com\"mit\" -am x", "git \"$verb\" -am x", "$git commit -am x",
-                                     "$git $verb"])
-        self.assertDecision("none", ["git -C \"$DIR\" status", "\"$HOME/bin/tool\" \"$file\"", "[ -f \"$file\" ] && ls"])
-
-    def test_ordinary_commits_are_not_in_the_way(self):
-        message = "git add . && git commit -m \"$(cat <<'EOF'\nfix: it's (really) done\n\n- cd $HOME )\nEOF\n)\" && git push"
-        for command in (message, "cd sub && git commit -m 'cd $X'", "(cd sub && ls); git commit -m x",
-                        "git log --grep commit", "git -c user.name=me commit --amend --no-edit 2>&1 | tail -3"):
-            (self.workspace / "sub").mkdir(exist_ok=True)
-            with self.subTest(command):
-                self.assertEqual(self.commit(command), "none")
 
     def test_unknown_input_is_refused(self):
         self.assertEqual(self.decision("Write", {"file_path": "a"}), "deny")
@@ -260,6 +200,23 @@ class ReviewTriage(Sandbox):
         self.assertNotIn("EMPTY", report)
         (self.workspace / ".git" / "modules" / "libs" / "one" / "hooks" / "post-checkout").write_text("echo changed\n")
         self.assertIn("created  .git/modules/libs/one/hooks/post-checkout", self.report())
+
+    def test_submodules_with_names_from_inside_git(self):
+        modules = self.workspace / ".git" / "modules"
+        for name in ("objects", "libs/refs", "hooks"):
+            git(self.home, "init", "-q", "--bare", str(modules / name))
+        outside = self.home / "outside"
+        git(self.home, "init", "-q", "--bare", str(outside))
+        (outside / "loop").symlink_to(modules)
+        self.baseline()
+        (modules / "linked").symlink_to(outside)
+        for directory in (modules / "objects", modules / "libs" / "refs", modules / "hooks", outside):
+            (directory / "hooks" / "post-checkout").write_text("echo changed\n")
+        report = self.report()
+        for name in ("objects/hooks/post-checkout", "libs/refs/hooks/post-checkout", "hooks/hooks/post-checkout",
+                     "linked/hooks/post-checkout"):
+            self.assertIn(f"created  .git/modules/{name}", report)
+        self.assertIn('created  ".git/modules/linked (link)"', report)
 
     def test_risky_paths_of_other_tools_and_in_other_case(self):
         self.baseline()

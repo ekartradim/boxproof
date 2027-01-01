@@ -35,7 +35,7 @@ const MAX_LISTED = 40;
 // Hashed because git never reports a change to them. info/ holds exclude and
 // attributes, which decide what git reports about everything else.
 const HASHED_IN_GIT_DIR = ["hooks", "config", "config.worktree", "info", "shallow"];
-// Not worth a look for a nested git directory, and large.
+// Large, and nothing in them runs.
 const NOT_IN_GIT_MODULES = new Set(["objects", "refs", "logs"]);
 const HASHED_IN_WORKSPACE = [".githooks", ".claude", ".mcp.json"];
 const HASHED_IN_HOME = [".gitconfig", ".config/git"];
@@ -142,10 +142,21 @@ function hashConfig(workspace) {
   };
   for (const directory of gitDirectories) for (const name of HASHED_IN_GIT_DIR) walk(join(directory, name));
   // Each submodule has its own hooks and config, at any depth below modules/.
+  // A submodule can be called "objects" or "hooks", so these names only mean
+  // something inside a directory that is itself a git directory.
   const walkModules = (directory) => {
+    if (visited.has(realpathSync(directory))) return;
+    visited.add(realpathSync(directory));
+    const isGitDirectory = existsSync(join(directory, "HEAD"));
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
-      if (HASHED_IN_GIT_DIR.includes(entry.name)) walk(join(directory, entry.name));
-      else if (entry.isDirectory() && !NOT_IN_GIT_MODULES.has(entry.name)) walkModules(join(directory, entry.name));
+      const path = join(directory, entry.name);
+      if (isGitDirectory && HASHED_IN_GIT_DIR.includes(entry.name)) {
+        walk(path);
+        continue;
+      }
+      if (isGitDirectory && NOT_IN_GIT_MODULES.has(entry.name)) continue;
+      if (entry.isSymbolicLink()) record(`${path} (link)`, readlinkSync(path));
+      if (existsSync(path) && statSync(path).isDirectory()) walkModules(path);
     }
   };
   for (const directory of gitDirectories) {

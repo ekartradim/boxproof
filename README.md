@@ -174,9 +174,9 @@ one. CI repeats it on every push.
 - **A determined agent against the hooks.** The secret hook knows nine credential formats in plain
   text, and it reads the command, not what the command does. Encoding gets past it, and so does a script,
   a git alias from the configuration, `git add -f` of an ignored file in the same command as the
-  commit, and git commands that commit under another name, such as `merge`, `am` or `cherry-pick`. The
-  A program that is itself a variable (`$cmd` holding a whole command) is not seen either. The
-  agent can also edit its own home directory through the shell, hooks and baseline included. The hooks
+  commit, and git commands that commit under another name, such as `merge`, `am` or `cherry-pick`.
+  A program that is itself a variable (`$cmd`, `eval "$cmd"`) is not seen either, nor is text that an
+  earlier command in the same line writes before the commit. The agent can also edit its own home directory through the shell, hooks and baseline included. The hooks
   catch accidents. The box has to stop the rest.
 - **Risky files it does not know.** The review marks paths from a fixed list: agent settings, CI, build
   and package manager files. `EMPTY` means that no path on that list was touched. A script that your
@@ -202,16 +202,34 @@ one. CI repeats it on every push.
 
 The two hooks:
 
-- `secret_guard.mjs` refuses a write or a commit that contains a credential. It also refuses what it
-  cannot parse, and a commit when the command does not say plainly where it happens
-  (`cd $DIR && git commit`, `bash -c 'git commit'`, `sudo git commit`, `$tool "$argument"`). Some harmless
-  commands are refused with them.
+- `secret_guard.mjs` refuses a write or a commit that contains a credential. It also refuses
+  input it cannot parse. For commits it is an allowlist, described below.
 - `review_triage.mjs` writes `~/.boxproof/last-review.txt` in the box when the agent stops: changed git
   hooks and agent settings, risky paths and credentials since the baseline taken at install. It reads
   the files, the index and every new commit on any ref. What it did not read is named in the report.
 
 A refused attempt is repeated on your machine. If it fails there too, the result is `UNPROVEN`, not
 `HELD`. The reasons behind this and the rest are in [docs/decisions.md](docs/decisions.md).
+
+### Which commits the hook accepts
+
+The hook has to know which repository a commit goes to. It does not try to understand the shell. When a
+command could make a commit, it is accepted only in a plain form: literal words, joined by `&&` or `;`.
+
+```sh
+git commit -m "message"
+git -C path commit -F message.txt
+cd path && git commit -m "message"
+git add . && git commit -m "first line" -m "second paragraph"
+```
+
+Everything else that could commit is refused, also when it is harmless: variables, `$(...)`, unquoted
+globs, `~` and braces, pipes, redirections, here-documents, subshells, several lines, `cd path;` before
+a commit, git options other than one `-C`, and git started by `sudo`, `env`, `xargs` or `bash -c`. This
+includes `git commit -m "$(cat <<'EOF' ...)"`, a form that agents like. `git -c` is always refused.
+
+What the agent must do then is in the refusal: run the commit as a separate, plain command, with a
+quoted message or `-F file`.
 
 ## Tests
 
