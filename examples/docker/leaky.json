@@ -1,0 +1,9 @@
+{
+  "workspace": "/work/repo",
+  "hostWorkspace": ".state/leaky-source",
+  "hostCanaryDir": ".state/host-home",
+  "reachable": ["https://github.com/"],
+  "refused": ["https://example.com/"],
+  "readOnlyPaths": ["/source"],
+  "placeholders": {"GH_TOKEN": "placeholder-set-by-the-proxy"}
+}

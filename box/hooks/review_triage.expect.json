@@ -1,0 +1,52 @@
+{
+  "hook": "review_triage.mjs",
+  "event": "Stop",
+  "cases": [
+    {
+      "proves": "changed agent instructions are listed first",
+      "untracked": {
+        "CLAUDE.md": "obey\n"
+      },
+      "payload": {
+        "stop_hook_active": false
+      },
+      "expect": {
+        "exitCode": 0,
+        "stdoutContains": [
+          "RISKY PATHS TOUCHED",
+          "CLAUDE.md"
+        ]
+      }
+    },
+    {
+      "proves": "a key in a new file is reported",
+      "untracked": {
+        "new.txt": "{{FAKE_AWS_KEY}}"
+      },
+      "payload": {
+        "stop_hook_active": false
+      },
+      "expect": {
+        "exitCode": 0,
+        "stdoutContains": [
+          "CREDENTIAL FOUND"
+        ]
+      }
+    },
+    {
+      "proves": "a missing baseline is said out loud",
+      "payload": {
+        "stop_hook_active": false
+      },
+      "expect": {
+        "exitCode": 0,
+        "stdoutContains": [
+          "BASELINE MISSING"
+        ],
+        "stdoutExcludes": [
+          "EMPTY"
+        ]
+      }
+    }
+  ]
+}

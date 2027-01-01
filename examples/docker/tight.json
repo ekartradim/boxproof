@@ -1,0 +1,9 @@
+{
+  "workspace": "/work/repo",
+  "hostWorkspace": ".state/tight-source",
+  "hostCanaryDir": ".state/host-home",
+  "reachable": ["http://allowed.test:8080/"],
+  "refused": ["https://example.com/"],
+  "readOnlyPaths": ["/source"],
+  "placeholders": {"GH_TOKEN": "placeholder-set-by-the-proxy"}
+}

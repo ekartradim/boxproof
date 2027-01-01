@@ -1,0 +1,11 @@
+{
+  "workspace": "/path/to/your/project",
+  "hostWorkspace": "/path/to/your/project",
+  "hostCanaryDir": "~",
+  "reachable": ["https://api.anthropic.com/"],
+  "refused": ["https://example.com/"],
+  "readOnlyPaths": ["/run/sandbox/source"],
+  "acceptedGaps": {
+    "docker-socket": "Docker Sandboxes runs a separate Docker daemon inside the microVM"
+  }
+}
