@@ -68,6 +68,11 @@ which repository a commit goes to. Each review found another place where the par
 disagreed, and each of them was a way past the hook. It is now an allowlist of plain forms, and any
 other command that could commit is refused. Agents have to rewrite some harmless commands.
 
+The agent controls what the review hook reads, so the hook may not stop on any of it. A link that leads
+to a directory outside the repository is recorded and not followed, because a link to `/` would keep the
+hook busy until it is killed. What was skipped is named in the report, and the report is then not clean.
+If the hook fails as a whole, it says that nothing was checked.
+
 ## 7. Installing only adds
 
 Lists of rules and hooks are joined with what the box has. Nothing is removed or replaced, except

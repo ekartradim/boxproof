@@ -175,15 +175,18 @@ one. CI repeats it on every push.
   text, and it reads the command, not what the command does. Encoding gets past it, and so does a script,
   a git alias from the configuration, `git add -f` of an ignored file in the same command as the
   commit, and git commands that commit under another name, such as `merge`, `am` or `cherry-pick`.
-  A program that is itself a variable (`$cmd`, `eval "$cmd"`) is not seen either, nor is text that an
-  earlier command in the same line writes before the commit. The agent can also edit its own home directory through the shell, hooks and baseline included. The hooks
-  catch accidents. The box has to stop the rest.
+  A whole command in one variable (`$cmd`, `eval "$cmd"`) is not seen either, nor are a program and a
+  subcommand that are both variables behind another program (`timeout 9 $a $b`), nor is text that an
+  earlier command in the same line writes before the commit. The agent can also edit its own home
+  directory through the shell, hooks and baseline included. The hooks catch accidents. The box has to
+  stop the rest.
 - **Risky files it does not know.** The review marks paths from a fixed list: agent settings, CI, build
   and package manager files. `EMPTY` means that no path on that list was touched. A script that your
   own Makefile calls is not on it.
 - **Commits that no ref points to.** The review reads every branch, tag and the stash. A commit that is
   only in the reflog is not read. Ignored files, submodules and other worktrees are named in the
-  report, and their content is not read.
+  report, and their content is not read. A link from the hooks or settings to a directory outside the
+  repository is named and not followed.
 - **Settings given when Claude Code starts.** `--settings` and policies delivered by a server are not
   visible to the hook check.
 - **IPv6.** The raw attempts use IPv4 addresses.
@@ -226,7 +229,11 @@ git add . && git commit -m "first line" -m "second paragraph"
 Everything else that could commit is refused, also when it is harmless: variables, `$(...)`, unquoted
 globs, `~` and braces, pipes, redirections, here-documents, subshells, several lines, `cd path;` before
 a commit, git options other than one `-C`, and git started by `sudo`, `env`, `xargs` or `bash -c`. This
-includes `git commit -m "$(cat <<'EOF' ...)"`, a form that agents like. `git -c` is always refused.
+includes `git commit -m "$(cat <<'EOF' ...)"`, a form that agents like.
+
+Some commands are always refused, because what they run cannot be seen in them: `git -c`,
+`git submodule foreach`, `git rebase --exec`, `git bisect run`, `git filter-branch`, `git difftool -x`,
+and a program and an argument that are both variables, such as `$tool "$file"`.
 
 What the agent must do then is in the refusal: run the commit as a separate, plain command, with a
 quoted message or `-F file`.

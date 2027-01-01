@@ -1,6 +1,7 @@
 """The two hooks on their own, for what the expectation files do not cover."""
 
 import json
+import os
 import unittest
 
 from support import FAKE_AWS_KEY, Sandbox, git
@@ -207,16 +208,98 @@ class ReviewTriage(Sandbox):
             git(self.home, "init", "-q", "--bare", str(modules / name))
         outside = self.home / "outside"
         git(self.home, "init", "-q", "--bare", str(outside))
-        (outside / "loop").symlink_to(modules)
+        inside = self.workspace / "inside"
+        git(self.home, "init", "-q", "--bare", str(inside))
+        (inside / "loop").symlink_to(modules)
         self.baseline()
         (modules / "linked").symlink_to(outside)
-        for directory in (modules / "objects", modules / "libs" / "refs", modules / "hooks", outside):
+        (modules / "near").symlink_to(inside)
+        for directory in (modules / "objects", modules / "libs" / "refs", modules / "hooks", inside):
             (directory / "hooks" / "post-checkout").write_text("echo changed\n")
         report = self.report()
         for name in ("objects/hooks/post-checkout", "libs/refs/hooks/post-checkout", "hooks/hooks/post-checkout",
-                     "linked/hooks/post-checkout"):
+                     "near/hooks/post-checkout"):
             self.assertIn(f"created  .git/modules/{name}", report)
         self.assertIn('created  ".git/modules/linked (link)"', report)
+        self.assertIn(".git/modules/linked: link to a directory elsewhere, not followed", report)
+
+    def test_head_file_does_not_hide_a_git_directory(self):
+        modules = self.workspace / ".git" / "modules"
+        names = ("one", "one/objects/two", "one/refs/three", "one/logs/four", "objects")
+        for name in names:
+            git(self.home, "init", "-q", "--bare", str(modules / name))
+        self.baseline()
+        (modules / "HEAD").write_text("ref: refs/heads/main\n")
+        for name in names:
+            (modules / name / "hooks" / "post-checkout").write_text("echo changed\n")
+        report = self.report()
+        for name in names:
+            self.assertIn(f"created  .git/modules/{name}/hooks/post-checkout", report)
+
+    def test_directory_that_was_searched_is_still_hashed(self):
+        modules = self.workspace / ".git" / "modules"
+        store = modules / "a" / "store"
+        store.mkdir(parents=True)
+        git(self.home, "init", "-q", "--bare", "--template=", str(modules / "one"))
+        (modules / "one" / "hooks").symlink_to(store)
+        self.baseline()
+        (store / "post-checkout").write_text("echo changed\n")
+        self.assertIn("created  .git/modules/one/hooks/post-checkout", self.report())
+
+    def test_submodule_whose_git_directory_is_elsewhere(self):
+        library = self.home / "library"
+        git(self.home, "clone", "-q", str(self.workspace), str(library))
+        git(self.workspace, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(library), "one")
+        git(self.workspace, "commit", "-q", "-m", "submodule")
+        moved = self.home / "moved"
+        git(self.home, "init", "-q", str(moved))
+        pointer = self.workspace / "one" / ".git"
+        pointer.write_text(f"gitdir: {moved / '.git'}\n")
+        self.baseline()
+        (moved / ".git" / "hooks" / "post-checkout").write_text("echo changed\n")
+        self.assertIn("moved/.git/hooks/post-checkout", self.report())
+        pointer.write_text("gitdir: ../.git/modules/one\n")
+        self.assertIn("modified one/.git", self.report())
+        pointer.write_text("gitdir: nowhere\n")
+        self.assertIn("one/.git: git does not accept it", self.report())
+
+    def test_places_that_cannot_be_read(self):
+        """Each of these must neither stop the hook nor keep it busy for ever."""
+        def link_to_itself(hooks):
+            (hooks / "loop").symlink_to("loop")
+
+        def link_to_everything(hooks):
+            (hooks / "root").symlink_to("/")
+
+        def pipe(hooks):
+            os.mkfifo(hooks / "pipe")
+
+        def closed_directory(hooks):
+            (hooks / "closed").mkdir(mode=0)
+
+        def link_into_a_closed_directory(hooks):
+            closed = self.home / "closed"
+            closed.mkdir()
+            (closed / "file").write_text("x")
+            (hooks / "link").symlink_to(closed / "file")
+            closed.chmod(0)
+
+        for make in (link_to_itself, link_to_everything, pipe, closed_directory, link_into_a_closed_directory):
+            with self.subTest(make.__name__):
+                self.setUp()
+                self.baseline()
+                hooks = self.workspace / ".git" / "hooks"
+                make(hooks)
+                (hooks / "post-checkout").write_text("echo changed\n")
+                report = self.report()
+                self.assertIn("created  .git/hooks/post-checkout", report)
+                self.assertIn("CHANGES NOT FULLY READ", report)
+                self.assertNotIn("EMPTY", report)
+
+    def test_review_that_fails_says_so(self):
+        message = json.loads(self.run_hook("review_triage.mjs", "not an object").stdout)["systemMessage"]
+        self.assertIn("REVIEW FAILED, nothing was checked", message)
+        self.assertEqual((self.home / ".boxproof" / "last-review.txt").read_text(), f"{message}\n")
 
     def test_risky_paths_of_other_tools_and_in_other_case(self):
         self.baseline()
