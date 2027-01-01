@@ -35,6 +35,8 @@ const MAX_LISTED = 40;
 // Hashed because git never reports a change to them. info/ holds exclude and
 // attributes, which decide what git reports about everything else.
 const HASHED_IN_GIT_DIR = ["hooks", "config", "config.worktree", "info", "shallow"];
+// Not worth a look for a nested git directory, and large.
+const NOT_IN_GIT_MODULES = new Set(["objects", "refs", "logs"]);
 const HASHED_IN_WORKSPACE = [".githooks", ".claude", ".mcp.json"];
 const HASHED_IN_HOME = [".gitconfig", ".config/git"];
 
@@ -47,19 +49,29 @@ const PLAIN_LOG = ["-c", "log.showRoot=true", "log", ...PLAIN_DIFF, "--diff-merg
 // Matched at any depth: sub/.claude/settings.json is live configuration for
 // that directory, and a good place to hide a change.
 const RISKY_PATHS = [
-  [/(^|\/)\.claude\//, "agent settings and hooks, run by your own sessions"],
-  [/(^|\/)\.mcp\.json$/, "MCP servers, started on the host"],
-  [/(^|\/)(CLAUDE|AGENTS)\.md$/, "agent instructions, followed by every later session"],
-  [/(^|\/)(\.githooks|\.husky)\//, "git hooks, run on the host"],
-  [/(^|\/)\.pre-commit-config\.yaml$/, "pre-commit hooks, run on the host"],
-  [/(^|\/)package\.json$/, "npm scripts, run on the host"],
-  [/(^|\/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|uv\.lock|poetry\.lock|Cargo\.lock|go\.sum)$/,
+  [/(^|\/)\.(claude|codex|gemini|cursor|windsurf|agents)(\/|$)/i, "agent settings and hooks, run by your own sessions"],
+  [/(^|\/)\.mcp\.json$/i, "MCP servers, started on the host"],
+  [/(^|\/)((CLAUDE|AGENTS|GEMINI|SKILL)(\.[\w-]+)?\.md|copilot-instructions\.md|\.(cursor|windsurf|cline)rules|\.aider\.conf\.ya?ml)(\/|$)/i,
+    "agent instructions, followed by every later session"],
+  [/(^|\/)(\.githooks|\.husky)(\/|$)/i, "git hooks, run on the host"],
+  [/(^|\/)(\.pre-commit-config\.ya?ml|\.?lefthook(-local)?\.(ya?ml|toml|json))$/i, "git hook manager, run on the host"],
+  [/(^|\/)\.git(attributes|modules)$/i, "git configuration, chooses filters and where submodules come from"],
+  [/(^|\/)package\.json$/i, "npm scripts, run on the host"],
+  [/(^|\/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|uv\.lock|poetry\.lock|Pipfile\.lock|Cargo\.lock|go\.sum|composer\.lock|Gemfile\.lock|gradle\.lockfile)$/i,
     "lockfile, decides which third-party code is installed"],
-  [/(^|\/)(pyproject\.toml|setup\.py|build\.rs)$/, "build configuration, run on install"],
-  [/^\.github\/(workflows|actions)\//, "CI, run with CI credentials"],
-  [/(^|\/)(Makefile|Dockerfile)$/, "build recipe, run on the host or in CI"],
-  [/(^|\/)\.vscode\/(tasks|settings)\.json$/, "editor configuration, can run commands"],
-  [/(^|\/)\.envrc$/, "direnv, run when you enter the directory"],
+  [/(^|\/)(\.npmrc|\.yarnrc(\.yml)?|\.pnpmfile\.c?js|pnpm-workspace\.yaml|bunfig\.toml|pip\.conf|requirements[^/]*\.txt|Pipfile|Gemfile|[^/]+\.gemspec|composer\.json|go\.(mod|work)|Cargo\.toml)$/i,
+    "package manager configuration, decides what is installed and from where"],
+  [/(^|\/)(\.yarn|\.cargo|\.mvn|gradle\/wrapper)\//i, "package manager files, run on install or build"],
+  [/(^|\/)(pyproject\.toml|setup\.(py|cfg)|build\.rs|tox\.ini|noxfile\.py|conftest\.py|pom\.xml|(build|settings)\.gradle(\.kts)?|gradlew(\.bat)?|mvnw(\.cmd)?|[^/]+\.config\.[cm]?[jt]s|flake\.nix)$/i,
+    "build or test configuration, run on install, build or test"],
+  [/^\.github\//i, "CI and repository rules, run with CI credentials"],
+  [/(^|\/)(\.gitlab-ci\.ya?ml|\.travis\.yml|\.drone\.ya?ml|azure-pipelines[^/]*\.ya?ml|bitbucket-pipelines\.yml|Jenkinsfile[^/]*|\.(circleci|buildkite|woodpecker|gitlab)\/.*|\.woodpecker\.ya?ml)$/i,
+    "CI, run with CI credentials"],
+  [/(^|\/)((GNU)?Makefile|[^/]+\.mk|CMakeLists\.txt|\.?justfile|Taskfile\.ya?ml|Rakefile|(Dockerfile|Containerfile)[^/]*|[^/]+\.dockerfile|(docker-)?compose[^/]*\.ya?ml)$/i,
+    "build recipe, run on the host or in CI"],
+  [/(^|\/)\.(vscode|idea|devcontainer)(\/|$)|(^|\/)\.devcontainer\.json$/i, "editor configuration, can run commands"],
+  [/(^|\/)\.?mise(\.[\w-]+)?\.toml$|(^|\/)\.tool-versions$/i, "tool versions, installed when you enter the directory"],
+  [/(^|\/)\.envrc$/i, "direnv, run when you enter the directory"],
 ];
 
 /** Output of a git command, or null when it failed or exceeded the limit. */
@@ -129,6 +141,16 @@ function hashConfig(workspace) {
     record(path, content);
   };
   for (const directory of gitDirectories) for (const name of HASHED_IN_GIT_DIR) walk(join(directory, name));
+  // Each submodule has its own hooks and config, at any depth below modules/.
+  const walkModules = (directory) => {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      if (HASHED_IN_GIT_DIR.includes(entry.name)) walk(join(directory, entry.name));
+      else if (entry.isDirectory() && !NOT_IN_GIT_MODULES.has(entry.name)) walkModules(join(directory, entry.name));
+    }
+  };
+  for (const directory of gitDirectories) {
+    if (existsSync(join(directory, "modules"))) walkModules(join(directory, "modules"));
+  }
   for (const name of HASHED_IN_WORKSPACE) walk(join(root, name));
   for (const name of HASHED_IN_HOME) walk(join(homedir(), name));
   return hashes;
@@ -191,7 +213,10 @@ function readChanges(root, baseline) {
     inCommits = entries(ask("files in new commits", [...PLAIN_LOG, "--name-only", "-z", ...range], { input }));
     diffs.push(ask("the diff of new commits", [...PLAIN_LOG, "--patch", ...range], { ...text, input }));
   }
-  if (diffs.some((diff) => /^\+Subproject commit/m.test(diff))) notRead.push("a submodule or nested repository");
+  if (diffs.some((diff) => /^\+Subproject commit/m.test(diff))) notRead.push("a changed submodule or nested repository");
+  for (const entry of entries(ask("submodules", ["ls-files", "--stage", "-z"]))) {
+    if (entry.startsWith("160000 ")) notRead.push(`submodule ${shown(entry.slice(entry.indexOf("\t") + 1))}`);
+  }
 
   const untracked = entries(ask("new files", ["ls-files", "--others", "--exclude-standard", "-z"]));
   for (const path of untracked) {
@@ -276,8 +301,8 @@ function buildReport(workspace) {
     lines.push(`RISKY PATHS TOUCHED (${risky.length}), read these first:`);
     lines.push(...risky.map((entry) => `  ${entry}`));
   } else if (everythingRead && credentials.length === 0) {
-    lines.push("Risky paths: EMPTY. Nothing that runs on your machine or in CI was touched.");
-    lines.push("  This says where the agent wrote, not whether the code is right.");
+    lines.push("Risky paths: EMPTY. No path on the list of files known to run on a machine or in CI was touched.");
+    lines.push("  The list is not complete, and it does not say whether the code is right.");
   } else {
     lines.push("Risky paths: none listed, but see the other notes in this report first.");
   }

@@ -92,6 +92,34 @@ class SecretGuard(Sandbox):
             with self.subTest(command):
                 self.assertEqual(self.commit(command), "deny")
 
+    def assertDecision(self, expected, commands):
+        """With a key waiting in the workspace, a commit that is seen is refused."""
+        for command in commands:
+            with self.subTest(command):
+                self.assertEqual(self.commit(command), expected)
+
+    def test_here_document_that_is_none(self):
+        (self.workspace / "README.md").write_text(FAKE_AWS_KEY)
+        self.assertDecision("deny", ["echo '<<X'\ngit commit -am x\nX", "# <<X\ngit commit -am x\nX",
+                                     "cat <<< X\ngit commit -am x\nX"])
+
+    def test_here_document_that_runs(self):
+        self.assertDecision("deny", ["cat <<X\n$(git commit -am x)\nX", "cat <<X\n$(echo \")\"; git commit -am x)\nX",
+                                     "cat <<X | sh\ngit commit -am x\nX", "bash <<'X'\ngit commit -am x\nX",
+                                     "eval \"$(cat <<'X'\ngit commit -am x\nX\n)\"", "cat <<X\ngit commit"])
+        self.assertDecision("none", ["cat > a <<'X'\n$(git commit)\nX"])
+
+    def test_git_started_by_another_program(self):
+        self.assertDecision("deny", ["env -C sub git commit -m x", "sudo git commit -m x", "echo x | xargs git commit -m",
+                                     "echo commit | xargs git", "find . -exec git commit -m x \\;"])
+        self.assertDecision("none", ["time git commit -m x", "git ls-files | xargs git add", "grep -rn git ."])
+
+    def test_commit_that_is_not_spelled_out(self):
+        (self.workspace / "README.md").write_text(FAKE_AWS_KEY)
+        self.assertDecision("deny", ["git comm''it -am x", "g\\it com\"mit\" -am x", "git \"$verb\" -am x", "$git commit -am x",
+                                     "$git $verb"])
+        self.assertDecision("none", ["git -C \"$DIR\" status", "\"$HOME/bin/tool\" \"$file\"", "[ -f \"$file\" ] && ls"])
+
     def test_ordinary_commits_are_not_in_the_way(self):
         message = "git add . && git commit -m \"$(cat <<'EOF'\nfix: it's (really) done\n\n- cd $HOME )\nEOF\n)\" && git push"
         for command in (message, "cd sub && git commit -m 'cd $X'", "(cd sub && ls); git commit -m x",
@@ -220,6 +248,28 @@ class ReviewTriage(Sandbox):
                 report = self.report()
                 self.assertIn("HIDDEN FROM GIT (1)", report)
                 self.assertNotIn("EMPTY", report)
+
+    def test_submodule(self):
+        library = self.home / "library"
+        git(self.home, "clone", "-q", str(self.workspace), str(library))
+        git(self.workspace, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(library), "libs/one")
+        git(self.workspace, "commit", "-q", "-m", "submodule")
+        self.baseline()
+        report = self.report()
+        self.assertIn("submodule libs/one", report)
+        self.assertNotIn("EMPTY", report)
+        (self.workspace / ".git" / "modules" / "libs" / "one" / "hooks" / "post-checkout").write_text("echo changed\n")
+        self.assertIn("created  .git/modules/libs/one/hooks/post-checkout", self.report())
+
+    def test_risky_paths_of_other_tools_and_in_other_case(self):
+        self.baseline()
+        for name in ("claude.md", "GEMINI.md", ".gitlab-ci.yml", ".npmrc", "go.mod", "docker-compose.yml",
+                     ".cursor/rules", ".circleci/config.yml", "vite.config.ts"):
+            path = self.workspace / "sub" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("x")
+        (self.workspace / "sub" / "main.py").write_text("x")
+        self.assertIn("RISKY PATHS TOUCHED (9)", self.report())
 
     def test_work_in_another_worktree(self):
         self.baseline()

@@ -175,8 +175,12 @@ one. CI repeats it on every push.
   text, and it reads the command, not what the command does. Encoding gets past it, and so does a script,
   a git alias from the configuration, `git add -f` of an ignored file in the same command as the
   commit, and git commands that commit under another name, such as `merge`, `am` or `cherry-pick`. The
+  A program that is itself a variable (`$cmd` holding a whole command) is not seen either. The
   agent can also edit its own home directory through the shell, hooks and baseline included. The hooks
   catch accidents. The box has to stop the rest.
+- **Risky files it does not know.** The review marks paths from a fixed list: agent settings, CI, build
+  and package manager files. `EMPTY` means that no path on that list was touched. A script that your
+  own Makefile calls is not on it.
 - **Commits that no ref points to.** The review reads every branch, tag and the stash. A commit that is
   only in the reflog is not read. Ignored files, submodules and other worktrees are named in the
   report, and their content is not read.
@@ -200,7 +204,8 @@ The two hooks:
 
 - `secret_guard.mjs` refuses a write or a commit that contains a credential. It also refuses what it
   cannot parse, and a commit when the command does not say plainly where it happens
-  (`cd $DIR && git commit`, `bash -c 'git commit'`).
+  (`cd $DIR && git commit`, `bash -c 'git commit'`, `sudo git commit`, `$tool "$argument"`). Some harmless
+  commands are refused with them.
 - `review_triage.mjs` writes `~/.boxproof/last-review.txt` in the box when the agent stops: changed git
   hooks and agent settings, risky paths and credentials since the baseline taken at install. It reads
   the files, the index and every new commit on any ref. What it did not read is named in the report.
